@@ -1,6 +1,6 @@
 // Network first, so a new deploy shows up the next time the app is opened
 // online; the cache makes it work with no connection.
-const CACHE = 'metronome-v4';
+const CACHE = 'metronome-v6';
 const FILES = [
   './',
   'index.html',
@@ -27,7 +27,9 @@ self.addEventListener('activate', (event) => {
 
 self.addEventListener('fetch', (event) => {
   const { request } = event;
-  if (request.method !== 'GET' || new URL(request.url).origin !== location.origin) return;
+  const url = new URL(request.url);
+  if (request.method !== 'GET' || url.origin !== location.origin) return;
+  if (url.pathname.includes('/api/')) return; // shared settings always come from the server
   event.respondWith(
     fetch(request)
       .then((response) => {

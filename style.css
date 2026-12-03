@@ -133,8 +133,8 @@ input[type="range"] {
 }
 
 .bar { -webkit-appearance: none; appearance: none; background: transparent; }
-.volume { --track: linear-gradient(90deg, var(--line), var(--go) 20%, var(--accent) 60%, var(--stop)); }
-.pitch { --track: linear-gradient(90deg, var(--stop), var(--line) 62.5%, var(--accent)); }
+.volume { --track: linear-gradient(90deg, var(--line), var(--go) 30%, var(--accent) 60%, var(--stop)); }
+.pitch { --track: linear-gradient(90deg, var(--stop), var(--line) 40%, var(--accent)); }
 .bar::-webkit-slider-runnable-track {
   height: 20px; border-radius: 10px;
   background: var(--track);

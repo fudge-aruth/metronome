@@ -13,8 +13,11 @@ const TYPES = {
   '.webmanifest': 'application/manifest+json',
 };
 
+const settingsApi = require('./api/settings.js');
+
 http.createServer((req, res) => {
   const urlPath = decodeURIComponent(req.url.split('?')[0]);
+  if (urlPath === '/api/settings') { settingsApi(req, res); return; }
   const file = path.join(__dirname, path.normalize(urlPath === '/' ? '/index.html' : urlPath));
   if (!file.startsWith(__dirname + path.sep) || !TYPES[path.extname(file)]) {
     res.writeHead(404).end('Not found');

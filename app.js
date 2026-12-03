@@ -3,17 +3,22 @@ import { SILENT_VIDEO } from './wakevideo.js';
 const MIN_BPM = 30;
 const MAX_BPM = 240;
 
-// The volume bar runs in even loudness steps from a little quieter than the
-// original click (-6 dB) up to very loud (+24 dB). 20 on the bar is the original.
+// The volume bar runs in even loudness steps. 0 to DEFAULT_VOLUME raises the
+// gain from -6 dB to +24 dB, where the click already fills the phone's whole
+// output range. Above that it cannot get taller, so the boost zone makes each
+// click denser and longer instead, which is what makes it sound louder.
 const VOLUME_MIN_DB = -6;
-const VOLUME_MAX_DB = 24;
-const DEFAULT_VOLUME = 20;
+const VOLUME_FULL_DB = 24;
+const VOLUME_MAX_DB = 42;
+const DEFAULT_VOLUME = 60;
+const BOOST_STRETCH = 2; // at the top of the bar a click lasts 3x as long
 const MAX_GAIN = 10 ** (VOLUME_MAX_DB / 20);
 
-// The pitch bar moves in tenths of an octave: 0 is the original click,
-// -25 is two and a half octaves lower, 15 is one and a half octaves higher.
+// The pitch bar moves in tenths of an octave around the first click this app
+// shipped with: -25 is two and a half octaves below it, 15 one and a half above.
 const PITCH_MIN = -25;
 const PITCH_MAX = 15;
+const DEFAULT_PITCH = -9;
 
 const BEATS = [1, 2, 3, 4, 6];
 const AUTOSTOP = [
@@ -31,32 +36,81 @@ const el = {
 
 // ---------- settings ----------
 
-const settings = Object.assign(
-  { bpm: 80, volume: DEFAULT_VOLUME, pitch: 0, beats: 4, autostop: 30 },
-  loadSettings(),
-);
-settings.bpm = clampBpm(settings.bpm);
-settings.volume = clampVolume(settings.volume);
-settings.pitch = clampPitch(settings.pitch);
-if (!BEATS.includes(settings.beats)) settings.beats = 4;
-if (!AUTOSTOP.some((a) => a.id === settings.autostop)) settings.autostop = 30;
+const STORE = 'metronome-2'; // bumped when the volume scale changed
+const API = 'api/settings';   // shared settings, the same for everyone
+
+const settings = { bpm: 80, volume: DEFAULT_VOLUME, pitch: DEFAULT_PITCH, beats: 4, autostop: 30 };
+adopt(loadSettings());
+
+// Copy known settings from a saved or shared copy, keeping every value in range.
+function adopt(from) {
+  for (const key of Object.keys(settings)) {
+    if (from && from[key] !== undefined) settings[key] = from[key];
+  }
+  settings.bpm = clampBpm(settings.bpm);
+  settings.volume = clampVolume(settings.volume);
+  settings.pitch = clampPitch(settings.pitch);
+  if (!BEATS.includes(settings.beats)) settings.beats = 4;
+  if (!AUTOSTOP.some((a) => a.id === settings.autostop)) settings.autostop = 30;
+}
 
 function loadSettings() {
-  try { return JSON.parse(localStorage.getItem('metronome')) || {}; } catch { return {}; }
+  try { return JSON.parse(localStorage.getItem(STORE)) || {}; } catch { return {}; }
 }
+function storeLocally() {
+  try { localStorage.setItem(STORE, JSON.stringify(settings)); } catch { /* private mode */ }
+}
+
+// Every change is kept on this phone (so it works offline) and sent to the
+// server, where it becomes the setting everyone gets the next time they open the app.
+let edits = 0;
+let pushTimer = 0;
+
 function saveSettings() {
-  try { localStorage.setItem('metronome', JSON.stringify(settings)); } catch { /* private mode */ }
+  storeLocally();
+  edits++;
+  clearTimeout(pushTimer);
+  pushTimer = setTimeout(pushSettings, 400);
 }
+function pushSettings() {
+  clearTimeout(pushTimer);
+  pushTimer = 0;
+  fetch(API, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(settings),
+    keepalive: true,
+  }).catch(() => {});
+}
+async function pullSettings() {
+  if (pushTimer) return; // our own change is still on its way out
+  const before = edits;
+  try {
+    const res = await fetch(API, { cache: 'no-store' });
+    if (!res.ok) return;
+    const shared = await res.json();
+    if (!shared || before !== edits) return; // changed here while waiting
+    adopt(shared);
+    storeLocally();
+    renderSettings();
+  } catch { /* offline, or no server: keep this phone's copy */ }
+}
+
 function clampVolume(n) {
   n = Number(n);
   return Number.isFinite(n) ? Math.min(100, Math.max(0, Math.round(n))) : DEFAULT_VOLUME;
 }
 function clampPitch(n) {
   n = Number(n);
-  return Number.isFinite(n) ? Math.min(PITCH_MAX, Math.max(PITCH_MIN, Math.round(n))) : 0;
+  return Number.isFinite(n) ? Math.min(PITCH_MAX, Math.max(PITCH_MIN, Math.round(n))) : DEFAULT_PITCH;
+}
+function volumeBoost() { // 0 below the boost zone, rising to 1 at the top
+  return Math.max(0, (settings.volume - DEFAULT_VOLUME) / (100 - DEFAULT_VOLUME));
 }
 function volumeGain() {
-  const db = VOLUME_MIN_DB + (VOLUME_MAX_DB - VOLUME_MIN_DB) * settings.volume / 100;
+  const db = settings.volume <= DEFAULT_VOLUME
+    ? VOLUME_MIN_DB + (VOLUME_FULL_DB - VOLUME_MIN_DB) * settings.volume / DEFAULT_VOLUME
+    : VOLUME_FULL_DB + (VOLUME_MAX_DB - VOLUME_FULL_DB) * volumeBoost();
   return 10 ** (db / 20);
 }
 function clampBpm(n) {
@@ -75,14 +129,15 @@ function audio() {
     // Ask iOS to treat this as media playback so the ringer switch doesn't mute it.
     try { if (navigator.audioSession) navigator.audioSession.type = 'playback'; } catch { /* unsupported */ }
     ctx = new (window.AudioContext || window.webkitAudioContext)();
-    noise = ctx.createBuffer(1, ctx.sampleRate * 0.05, ctx.sampleRate);
+    noise = ctx.createBuffer(1, ctx.sampleRate * 0.12, ctx.sampleRate);
     const data = noise.getChannelData(0);
     for (let i = 0; i < data.length; i++) data[i] = Math.random() * 2 - 1;
   }
   if (!limiter) {
     // Rounds off the peaks so loud settings get louder instead of crackling.
-    const curve = new Float32Array(8193);
-    for (let i = 0; i < curve.length; i++) curve[i] = Math.tanh((i / 4096 - 1) * MAX_GAIN);
+    const half = 32768;
+    const curve = new Float32Array(2 * half + 1);
+    for (let i = 0; i < curve.length; i++) curve[i] = Math.tanh((i / half - 1) * MAX_GAIN);
     limiter = ctx.createWaveShaper();
     limiter.curve = curve;
     limiter.connect(ctx.destination);
@@ -116,6 +171,7 @@ function tone(type, freq, time, peak, decay) {
 function playClick(time, accent) {
   const vol = accent ? 1 : 0.65;
   const pitch = 2 ** (settings.pitch / 10);
+  const stretch = 1 + BOOST_STRETCH * volumeBoost();
   const src = ctx.createBufferSource();
   src.buffer = noise;
   const band = ctx.createBiquadFilter();
@@ -123,9 +179,9 @@ function playClick(time, accent) {
   band.frequency.value = (accent ? 4200 : 2800) * pitch;
   band.Q.value = 1.5;
   src.connect(band);
-  band.connect(envelope(time, vol * 1.6, 0.03));
+  band.connect(envelope(time, vol * 1.6, 0.03 * stretch));
   src.start(time);
-  tone('square', (accent ? 2000 : 1500) * pitch, time, vol * 0.25, 0.02);
+  tone('square', (accent ? 2000 : 1500) * pitch, time, vol * 0.25, 0.02 * stretch);
 }
 
 // ---------- scheduler ----------
@@ -273,7 +329,12 @@ async function keepAwake(on) {
 // Leaving the app (or locking the phone) stops the metronome, so nothing
 // keeps running or holding the screen on in the background.
 document.addEventListener('visibilitychange', () => {
-  if (document.hidden) stop();
+  if (document.hidden) {
+    stop();
+    if (pushTimer) pushSettings();
+  } else {
+    pullSettings();
+  }
 });
 window.addEventListener('pagehide', () => stop());
 
@@ -359,6 +420,7 @@ function chips(container, options, key, onPick) {
     }));
   };
   render();
+  return render;
 }
 
 el.toggle.addEventListener('click', () => (playing ? stop() : start()));
@@ -389,17 +451,26 @@ async function sample() {
     playClick(ctx.currentTime + 0.43, false);
   } catch { /* no sample */ }
 }
-chips(el.beats, BEATS.map((n) => ({ id: n, label: String(n) })), 'beats', () => {
+const renderBeats = chips(el.beats, BEATS.map((n) => ({ id: n, label: String(n) })), 'beats', () => {
   beatIndex = 0;
   renderDots();
 });
-chips(el.autostop, AUTOSTOP, 'autostop', () => renderStatus());
+const renderAutostop = chips(el.autostop, AUTOSTOP, 'autostop', () => renderStatus());
 
-el.volume.value = settings.volume;
-el.pitch.value = settings.pitch;
-renderBpm();
-renderDots();
+function renderSettings() {
+  el.volume.value = settings.volume;
+  el.pitch.value = settings.pitch;
+  if (master) master.gain.value = volumeGain() / MAX_GAIN;
+  renderBpm();
+  renderDots();
+  renderBeats();
+  renderAutostop();
+  renderStatus();
+}
+
+renderSettings();
 renderToggle();
+pullSettings();
 
 if ('serviceWorker' in navigator) {
   navigator.serviceWorker.register('sw.js').catch(() => {});
