@@ -4,14 +4,13 @@ const MIN_BPM = 30;
 const MAX_BPM = 240;
 
 // The volume bar runs in even loudness steps. 0 to DEFAULT_VOLUME raises the
-// gain from -6 dB to +24 dB, where the click already fills the phone's whole
-// output range. Above that it cannot get taller, so the boost zone makes each
-// click denser and longer instead, which is what makes it sound louder.
+// click's gain from -6 dB to +24 dB, where it already fills the phone's whole
+// output range. Pushing the click harder than that only makes it crackle, so
+// the boost zone above adds a clean tone behind the click instead, growing
+// louder and longer towards the top of the bar.
 const VOLUME_MIN_DB = -6;
-const VOLUME_FULL_DB = 24;
-const VOLUME_MAX_DB = 42;
+const VOLUME_MAX_DB = 24;
 const DEFAULT_VOLUME = 60;
-const BOOST_STRETCH = 2; // at the top of the bar a click lasts 3x as long
 const MAX_GAIN = 10 ** (VOLUME_MAX_DB / 20);
 
 // The pitch bar moves in tenths of an octave around the first click this app
@@ -108,10 +107,8 @@ function volumeBoost() { // 0 below the boost zone, rising to 1 at the top
   return Math.max(0, (settings.volume - DEFAULT_VOLUME) / (100 - DEFAULT_VOLUME));
 }
 function volumeGain() {
-  const db = settings.volume <= DEFAULT_VOLUME
-    ? VOLUME_MIN_DB + (VOLUME_FULL_DB - VOLUME_MIN_DB) * settings.volume / DEFAULT_VOLUME
-    : VOLUME_FULL_DB + (VOLUME_MAX_DB - VOLUME_FULL_DB) * volumeBoost();
-  return 10 ** (db / 20);
+  const level = Math.min(1, settings.volume / DEFAULT_VOLUME);
+  return 10 ** ((VOLUME_MIN_DB + (VOLUME_MAX_DB - VOLUME_MIN_DB) * level) / 20);
 }
 function clampBpm(n) {
   return Math.min(MAX_BPM, Math.max(MIN_BPM, Math.round(Number(n) || 80)));
@@ -123,6 +120,8 @@ let ctx = null;
 let noise = null;
 let master = null;
 let limiter = null;
+let boostBus = null; // the clean boost tone, kept out of the click's limiter
+let ceiling = null;
 
 function audio() {
   if (!ctx) {
@@ -140,12 +139,25 @@ function audio() {
     for (let i = 0; i < curve.length; i++) curve[i] = Math.tanh((i / half - 1) * MAX_GAIN);
     limiter = ctx.createWaveShaper();
     limiter.curve = curve;
-    limiter.connect(ctx.destination);
+    // Everything meets here. Sound passes untouched up to 90% of full scale and
+    // is eased in below 100% above that, so the output itself never clips.
+    const soft = (y) => (Math.abs(y) <= 0.9 ? y : Math.sign(y) * (0.9 + 0.1 * Math.tanh((Math.abs(y) - 0.9) / 0.1)));
+    const shape = new Float32Array(2 * half + 1);
+    for (let i = 0; i < shape.length; i++) shape[i] = soft((i / half - 1) * 2);
+    const shaper = ctx.createWaveShaper();
+    shaper.curve = shape;
+    shaper.connect(ctx.destination);
+    ceiling = ctx.createGain();
+    ceiling.gain.value = 0.5; // the curve above covers inputs from -2 to 2
+    ceiling.connect(shaper);
+    limiter.connect(ceiling);
   }
   if (!master) {
     master = ctx.createGain();
     master.gain.value = volumeGain() / MAX_GAIN;
     master.connect(limiter);
+    boostBus = ctx.createGain();
+    boostBus.connect(ceiling);
   }
   return ctx;
 }
@@ -171,7 +183,6 @@ function tone(type, freq, time, peak, decay) {
 function playClick(time, accent) {
   const vol = accent ? 1 : 0.65;
   const pitch = 2 ** (settings.pitch / 10);
-  const stretch = 1 + BOOST_STRETCH * volumeBoost();
   const src = ctx.createBufferSource();
   src.buffer = noise;
   const band = ctx.createBiquadFilter();
@@ -179,9 +190,30 @@ function playClick(time, accent) {
   band.frequency.value = (accent ? 4200 : 2800) * pitch;
   band.Q.value = 1.5;
   src.connect(band);
-  band.connect(envelope(time, vol * 1.6, 0.03 * stretch));
+  band.connect(envelope(time, vol * 1.6, 0.03));
   src.start(time);
-  tone('square', (accent ? 2000 : 1500) * pitch, time, vol * 0.25, 0.02 * stretch);
+  tone('square', (accent ? 2000 : 1500) * pitch, time, vol * 0.25, 0.02);
+
+  const boost = volumeBoost();
+  if (boost > 0) {
+    // A pure tone at the click's own pitch. It swells in just as the click
+    // dies away, so the two never pile up into distortion.
+    const peak = (accent ? 0.9 : 0.8) * Math.min(1, boost * 4) * 10 ** ((boost - 1) * 14 / 20);
+    const hold = 0.008 + 0.06 * boost; // stays at full strength this long
+    const length = hold + 0.04;
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0, time);
+    g.gain.linearRampToValueAtTime(peak, time + 0.008);
+    g.gain.setValueAtTime(peak, time + hold);
+    g.gain.exponentialRampToValueAtTime(0.0001, time + length);
+    g.connect(boostBus);
+    const osc = ctx.createOscillator();
+    osc.type = 'sine';
+    osc.frequency.value = (accent ? 4200 : 2800) * pitch;
+    osc.connect(g);
+    osc.start(time);
+    osc.stop(time + length + 0.02);
+  }
 }
 
 // ---------- scheduler ----------
@@ -273,6 +305,7 @@ function stop(message = '') {
   keepAwake(false);
   // Cut off any beat already queued, and let the phone's audio rest.
   if (master) { master.disconnect(); master = null; }
+  if (boostBus) { boostBus.disconnect(); boostBus = null; }
   if (ctx) ctx.suspend().catch(() => {});
   renderToggle();
   renderStatus();

@@ -1,6 +1,6 @@
 // Network first, so a new deploy shows up the next time the app is opened
 // online; the cache makes it work with no connection.
-const CACHE = 'metronome-v6';
+const CACHE = 'metronome-v7';
 const FILES = [
   './',
   'index.html',
