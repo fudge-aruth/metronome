@@ -19,7 +19,7 @@ const AUTOSTOP = [
 
 const $ = (id) => document.getElementById(id);
 const el = {
-  notice: $('notice'), dots: $('dots'), bpm: $('bpm'), slider: $('slider'),
+  notice: $('notice'), arm: $('arm'), weight: $('weight'), dots: $('dots'), bpm: $('bpm'), slider: $('slider'),
   toggle: $('toggle'), status: $('status'),
   sounds: $('sounds'), beats: $('beats'), autostop: $('autostop'),
 };
@@ -141,24 +141,40 @@ let schedulerId = 0;
 let nextBeatTime = 0;
 let beatIndex = 0;
 let visualQueue = [];
+let lastBeat = null; // the beat most recently heard
+let swingSide = 1;
 let rafId = 0;
+
+const SWING_DEG = 28;
 
 function schedule() {
   while (nextBeatTime < ctx.currentTime + SCHEDULE_AHEAD) {
     const beat = beatIndex % settings.beats;
     playSound(settings.sound, nextBeatTime, settings.beats > 1 && beat === 0);
-    visualQueue.push({ beat, time: nextBeatTime });
+    visualQueue.push({ beat, time: nextBeatTime, side: swingSide });
+    swingSide = -swingSide;
     nextBeatTime += 60 / settings.bpm;
     beatIndex++;
   }
 }
 
 function draw() {
-  while (visualQueue.length && visualQueue[0].time <= ctx.currentTime) {
-    const { beat } = visualQueue.shift();
-    [...el.dots.children].forEach((dot, i) => dot.classList.toggle('on', i === beat));
+  const now = ctx.currentTime - (ctx.outputLatency || 0);
+  while (visualQueue.length && visualQueue[0].time <= now) {
+    lastBeat = visualQueue.shift();
+    [...el.dots.children].forEach((dot, i) => dot.classList.toggle('on', i === lastBeat.beat));
+  }
+  // The pendulum reaches the far left or right exactly on each beat.
+  if (lastBeat) {
+    const next = visualQueue.length ? visualQueue[0].time : nextBeatTime;
+    const progress = Math.min(1, (now - lastBeat.time) / (next - lastBeat.time));
+    swing(SWING_DEG * lastBeat.side * Math.cos(Math.PI * progress));
   }
   rafId = requestAnimationFrame(draw);
+}
+
+function swing(deg) {
+  el.arm.style.transform = `rotate(${deg.toFixed(2)}deg)`;
 }
 
 async function start() {
@@ -178,6 +194,9 @@ async function start() {
   if (!playing) return; // stopped while the audio was waking up
   beatIndex = 0;
   visualQueue = [];
+  lastBeat = null;
+  swingSide = 1;
+  el.arm.classList.remove('resting');
   nextBeatTime = ctx.currentTime + 0.08;
   schedule();
   schedulerId = setInterval(schedule, LOOKAHEAD_MS);
@@ -195,6 +214,8 @@ function stop(message = '') {
   clearInterval(autoStopId);
   cancelAnimationFrame(rafId);
   visualQueue = [];
+  el.arm.classList.add('resting');
+  swing(0);
   [...el.dots.children].forEach((dot) => dot.classList.remove('on'));
   keepAwake(false);
   // Cut off any beat already queued, and let the phone's audio rest.
@@ -306,6 +327,8 @@ function renderStatus() {
 function renderBpm() {
   el.bpm.textContent = settings.bpm;
   el.slider.value = settings.bpm;
+  // Like a real metronome: the weight sits lower on the arm for faster tempos.
+  el.weight.style.top = `${4 + 62 * (settings.bpm - MIN_BPM) / (MAX_BPM - MIN_BPM)}%`;
 }
 
 function renderDots() {

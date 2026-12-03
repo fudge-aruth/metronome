@@ -1,0 +1,7 @@
+{
+  "name": "metronome",
+  "private": true,
+  "scripts": {
+    "start": "node server.js"
+  }
+}

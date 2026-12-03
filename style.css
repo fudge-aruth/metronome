@@ -73,6 +73,34 @@ button:focus-visible, input:focus-visible { outline: 3px solid var(--accent); ou
 
 .tempo { display: flex; flex-direction: column; gap: 16px; }
 
+.pendulum {
+  position: relative;
+  height: 176px;
+  border-bottom: 3px solid var(--line);
+}
+.pendulum::after { /* pivot */
+  content: "";
+  position: absolute; left: 50%; bottom: -9px;
+  width: 18px; height: 18px; margin-left: -9px;
+  border-radius: 50%;
+  background: var(--text);
+}
+.arm {
+  position: absolute; left: 50%; bottom: 0;
+  width: 6px; height: 168px; margin-left: -3px;
+  border-radius: 3px;
+  background: var(--text);
+  transform-origin: 50% 100%;
+  will-change: transform;
+}
+.arm.resting { transition: transform 0.4s ease-out; }
+.arm i {
+  position: absolute; left: 50%; top: 20%;
+  width: 40px; height: 30px; margin-left: -20px;
+  border-radius: 6px;
+  background: var(--accent);
+}
+
 .dots { display: flex; justify-content: center; gap: 14px; min-height: 28px; }
 .dots i {
   width: 28px; height: 28px; border-radius: 50%;
