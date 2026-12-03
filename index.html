@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Metronome</title>
+  <meta name="theme-color" content="#12151c">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="Metronome">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="apple-touch-icon" href="icons/icon-180.png">
+  <link rel="icon" href="icons/icon-192.png">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <main>
+    <p id="notice" class="notice" role="status" hidden></p>
+
+    <section class="tempo" aria-label="Tempo">
+      <div id="dots" class="dots" aria-hidden="true"></div>
+      <div class="bpm">
+        <output id="bpm">80</output>
+        <span>beats per minute</span>
+      </div>
+      <div class="steps">
+        <button type="button" data-step="-5" aria-label="5 slower">−5</button>
+        <button type="button" data-step="-1" aria-label="1 slower">−1</button>
+        <button type="button" data-step="1" aria-label="1 faster">+1</button>
+        <button type="button" data-step="5" aria-label="5 faster">+5</button>
+      </div>
+      <input id="slider" type="range" min="30" max="240" step="1" value="80" aria-label="Tempo">
+    </section>
+
+    <button id="toggle" type="button" class="toggle">Start</button>
+    <p id="status" class="status"></p>
+
+    <section>
+      <h2>Sound</h2>
+      <div id="sounds" class="chips"></div>
+    </section>
+
+    <section>
+      <h2>Beats in a bar</h2>
+      <div id="beats" class="chips"></div>
+    </section>
+
+    <section>
+      <h2>Stop by itself after</h2>
+      <div id="autostop" class="chips"></div>
+    </section>
+  </main>
+  <script type="module" src="app.js"></script>
+</body>
+</html>
