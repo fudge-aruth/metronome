@@ -9,6 +9,8 @@
   --stop: #e5484d;
   --stop-text: #fff;
   --accent: #ffd166;
+  --notice-text: #14171d;
+  color-scheme: dark;
 }
 
 @media (prefers-color-scheme: light) {
@@ -22,6 +24,8 @@
     --go-text: #fff;
     --stop: #c62a2f;
     --accent: #b25e00;
+    --notice-text: #fff;
+    color-scheme: light;
   }
 }
 
@@ -66,10 +70,9 @@ button:focus-visible, input:focus-visible { outline: 3px solid var(--accent); ou
   padding: 14px 16px;
   border-radius: 16px;
   background: var(--accent);
-  color: #14171d;
+  color: var(--notice-text);
   font-weight: 600;
 }
-@media (prefers-color-scheme: light) { .notice { color: #fff; } }
 
 .tempo { display: flex; flex-direction: column; gap: 16px; }
 
