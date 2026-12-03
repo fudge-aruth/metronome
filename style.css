@@ -132,6 +132,32 @@ input[type="range"] {
   accent-color: var(--go);
 }
 
+.volume { -webkit-appearance: none; appearance: none; background: transparent; }
+.volume::-webkit-slider-runnable-track {
+  height: 20px; border-radius: 10px;
+  background: linear-gradient(90deg, var(--line), var(--go) 20%, var(--accent) 60%, var(--stop));
+}
+.volume::-moz-range-track {
+  height: 20px; border-radius: 10px;
+  background: linear-gradient(90deg, var(--line), var(--go) 20%, var(--accent) 60%, var(--stop));
+}
+.volume::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  width: 44px; height: 44px; margin-top: -12px;
+  border-radius: 50%;
+  background: var(--text);
+  border: 4px solid var(--bg);
+  box-shadow: 0 0 0 2px var(--text);
+}
+.volume::-moz-range-thumb {
+  width: 36px; height: 36px;
+  border-radius: 50%;
+  background: var(--text);
+  border: 4px solid var(--bg);
+  box-shadow: 0 0 0 2px var(--text);
+}
+.ends { display: flex; justify-content: space-between; color: var(--muted); }
+
 .toggle {
   min-height: 112px;
   font-size: 44px;

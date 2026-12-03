@@ -3,13 +3,13 @@ import { SILENT_VIDEO } from './wakevideo.js';
 const MIN_BPM = 30;
 const MAX_BPM = 240;
 
-const SOUNDS = [
-  { id: 'click', label: 'Click' },
-  { id: 'wood', label: 'Wood' },
-  { id: 'beep', label: 'Beep' },
-  { id: 'cowbell', label: 'Cowbell' },
-  { id: 'low', label: 'Low' },
-];
+// The volume bar runs in even loudness steps from a little quieter than the
+// original click (-6 dB) up to very loud (+24 dB). 20 on the bar is the original.
+const VOLUME_MIN_DB = -6;
+const VOLUME_MAX_DB = 24;
+const DEFAULT_VOLUME = 20;
+const MAX_GAIN = 10 ** (VOLUME_MAX_DB / 20);
+
 const BEATS = [1, 2, 3, 4, 6];
 const AUTOSTOP = [
   { id: 15, label: '15 min' },
@@ -21,17 +21,17 @@ const $ = (id) => document.getElementById(id);
 const el = {
   notice: $('notice'), arm: $('arm'), weight: $('weight'), dots: $('dots'), bpm: $('bpm'), slider: $('slider'),
   toggle: $('toggle'), status: $('status'),
-  sounds: $('sounds'), beats: $('beats'), autostop: $('autostop'),
+  volume: $('volume'), beats: $('beats'), autostop: $('autostop'),
 };
 
 // ---------- settings ----------
 
 const settings = Object.assign(
-  { bpm: 80, sound: 'click', beats: 4, autostop: 30 },
+  { bpm: 80, volume: DEFAULT_VOLUME, beats: 4, autostop: 30 },
   loadSettings(),
 );
 settings.bpm = clampBpm(settings.bpm);
-if (!SOUNDS.some((s) => s.id === settings.sound)) settings.sound = 'click';
+settings.volume = clampVolume(settings.volume);
 if (!BEATS.includes(settings.beats)) settings.beats = 4;
 if (!AUTOSTOP.some((a) => a.id === settings.autostop)) settings.autostop = 30;
 
@@ -40,6 +40,14 @@ function loadSettings() {
 }
 function saveSettings() {
   try { localStorage.setItem('metronome', JSON.stringify(settings)); } catch { /* private mode */ }
+}
+function clampVolume(n) {
+  n = Number(n);
+  return Number.isFinite(n) ? Math.min(100, Math.max(0, Math.round(n))) : DEFAULT_VOLUME;
+}
+function volumeGain() {
+  const db = VOLUME_MIN_DB + (VOLUME_MAX_DB - VOLUME_MIN_DB) * settings.volume / 100;
+  return 10 ** (db / 20);
 }
 function clampBpm(n) {
   return Math.min(MAX_BPM, Math.max(MIN_BPM, Math.round(Number(n) || 80)));
@@ -50,6 +58,7 @@ function clampBpm(n) {
 let ctx = null;
 let noise = null;
 let master = null;
+let limiter = null;
 
 function audio() {
   if (!ctx) {
@@ -60,9 +69,18 @@ function audio() {
     const data = noise.getChannelData(0);
     for (let i = 0; i < data.length; i++) data[i] = Math.random() * 2 - 1;
   }
+  if (!limiter) {
+    // Rounds off the peaks so loud settings get louder instead of crackling.
+    const curve = new Float32Array(8193);
+    for (let i = 0; i < curve.length; i++) curve[i] = Math.tanh((i / 4096 - 1) * MAX_GAIN);
+    limiter = ctx.createWaveShaper();
+    limiter.curve = curve;
+    limiter.connect(ctx.destination);
+  }
   if (!master) {
     master = ctx.createGain();
-    master.connect(ctx.destination);
+    master.gain.value = volumeGain() / MAX_GAIN;
+    master.connect(limiter);
   }
   return ctx;
 }
@@ -83,52 +101,20 @@ function tone(type, freq, time, peak, decay) {
   osc.connect(envelope(time, peak, decay));
   osc.start(time);
   osc.stop(time + decay + 0.02);
-  return osc;
 }
 
-function playSound(id, time, accent) {
+function playClick(time, accent) {
   const vol = accent ? 1 : 0.65;
-  switch (id) {
-    case 'wood': {
-      const osc = tone('triangle', accent ? 1150 : 860, time, vol, 0.07);
-      osc.frequency.exponentialRampToValueAtTime(accent ? 900 : 700, time + 0.05);
-      break;
-    }
-    case 'beep':
-      tone('sine', accent ? 1320 : 880, time, vol * 0.9, 0.09);
-      break;
-    case 'cowbell': {
-      const k = accent ? 1.2 : 1;
-      const band = ctx.createBiquadFilter();
-      band.type = 'bandpass';
-      band.frequency.value = 800 * k;
-      band.connect(envelope(time, vol * 0.8, 0.3));
-      for (const f of [540, 800]) {
-        const osc = ctx.createOscillator();
-        osc.type = 'square';
-        osc.frequency.value = f * k;
-        osc.connect(band);
-        osc.start(time);
-        osc.stop(time + 0.32);
-      }
-      break;
-    }
-    case 'low':
-      tone('triangle', accent ? 587 : 440, time, vol, 0.12);
-      break;
-    default: { // click
-      const src = ctx.createBufferSource();
-      src.buffer = noise;
-      const band = ctx.createBiquadFilter();
-      band.type = 'bandpass';
-      band.frequency.value = accent ? 4200 : 2800;
-      band.Q.value = 1.5;
-      src.connect(band);
-      band.connect(envelope(time, vol * 1.6, 0.03));
-      src.start(time);
-      tone('square', accent ? 2000 : 1500, time, vol * 0.25, 0.02);
-    }
-  }
+  const src = ctx.createBufferSource();
+  src.buffer = noise;
+  const band = ctx.createBiquadFilter();
+  band.type = 'bandpass';
+  band.frequency.value = accent ? 4200 : 2800;
+  band.Q.value = 1.5;
+  src.connect(band);
+  band.connect(envelope(time, vol * 1.6, 0.03));
+  src.start(time);
+  tone('square', accent ? 2000 : 1500, time, vol * 0.25, 0.02);
 }
 
 // ---------- scheduler ----------
@@ -150,7 +136,7 @@ const SWING_DEG = 28;
 function schedule() {
   while (nextBeatTime < ctx.currentTime + SCHEDULE_AHEAD) {
     const beat = beatIndex % settings.beats;
-    playSound(settings.sound, nextBeatTime, settings.beats > 1 && beat === 0);
+    playClick(nextBeatTime, settings.beats > 1 && beat === 0);
     visualQueue.push({ beat, time: nextBeatTime, side: swingSide });
     swingSide = -swingSide;
     nextBeatTime += 60 / settings.bpm;
@@ -370,14 +356,19 @@ document.querySelectorAll('[data-step]').forEach((b) => {
   b.addEventListener('click', () => setBpm(settings.bpm + Number(b.dataset.step)));
 });
 
-chips(el.sounds, SOUNDS, 'sound', async (id) => {
-  if (playing) return; // the next beat already uses the new sound
-  // Play a sample so the choice can be heard.
+el.volume.addEventListener('input', () => {
+  settings.volume = clampVolume(el.volume.value);
+  saveSettings();
+  if (master) master.gain.value = volumeGain() / MAX_GAIN;
+});
+el.volume.addEventListener('change', async () => {
+  if (playing) return; // the beat is already playing at the new volume
+  // Play a sample so the new volume can be heard.
   try {
     audio();
     if (ctx.state !== 'running') await ctx.resume();
-    playSound(id, ctx.currentTime + 0.03, true);
-    playSound(id, ctx.currentTime + 0.43, false);
+    playClick(ctx.currentTime + 0.03, true);
+    playClick(ctx.currentTime + 0.43, false);
   } catch { /* no sample */ }
 });
 chips(el.beats, BEATS.map((n) => ({ id: n, label: String(n) })), 'beats', () => {
@@ -386,6 +377,7 @@ chips(el.beats, BEATS.map((n) => ({ id: n, label: String(n) })), 'beats', () => 
 });
 chips(el.autostop, AUTOSTOP, 'autostop', () => renderStatus());
 
+el.volume.value = settings.volume;
 renderBpm();
 renderDots();
 renderToggle();
