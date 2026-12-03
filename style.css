@@ -132,16 +132,18 @@ input[type="range"] {
   accent-color: var(--go);
 }
 
-.volume { -webkit-appearance: none; appearance: none; background: transparent; }
-.volume::-webkit-slider-runnable-track {
+.bar { -webkit-appearance: none; appearance: none; background: transparent; }
+.volume { --track: linear-gradient(90deg, var(--line), var(--go) 20%, var(--accent) 60%, var(--stop)); }
+.pitch { --track: linear-gradient(90deg, var(--stop), var(--line) 62.5%, var(--accent)); }
+.bar::-webkit-slider-runnable-track {
   height: 20px; border-radius: 10px;
-  background: linear-gradient(90deg, var(--line), var(--go) 20%, var(--accent) 60%, var(--stop));
+  background: var(--track);
 }
-.volume::-moz-range-track {
+.bar::-moz-range-track {
   height: 20px; border-radius: 10px;
-  background: linear-gradient(90deg, var(--line), var(--go) 20%, var(--accent) 60%, var(--stop));
+  background: var(--track);
 }
-.volume::-webkit-slider-thumb {
+.bar::-webkit-slider-thumb {
   -webkit-appearance: none;
   width: 44px; height: 44px; margin-top: -12px;
   border-radius: 50%;
@@ -149,7 +151,7 @@ input[type="range"] {
   border: 4px solid var(--bg);
   box-shadow: 0 0 0 2px var(--text);
 }
-.volume::-moz-range-thumb {
+.bar::-moz-range-thumb {
   width: 36px; height: 36px;
   border-radius: 50%;
   background: var(--text);

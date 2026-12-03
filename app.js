@@ -10,6 +10,11 @@ const VOLUME_MAX_DB = 24;
 const DEFAULT_VOLUME = 20;
 const MAX_GAIN = 10 ** (VOLUME_MAX_DB / 20);
 
+// The pitch bar moves in tenths of an octave: 0 is the original click,
+// -25 is two and a half octaves lower, 15 is one and a half octaves higher.
+const PITCH_MIN = -25;
+const PITCH_MAX = 15;
+
 const BEATS = [1, 2, 3, 4, 6];
 const AUTOSTOP = [
   { id: 15, label: '15 min' },
@@ -21,17 +26,18 @@ const $ = (id) => document.getElementById(id);
 const el = {
   notice: $('notice'), arm: $('arm'), weight: $('weight'), dots: $('dots'), bpm: $('bpm'), slider: $('slider'),
   toggle: $('toggle'), status: $('status'),
-  volume: $('volume'), beats: $('beats'), autostop: $('autostop'),
+  volume: $('volume'), pitch: $('pitch'), beats: $('beats'), autostop: $('autostop'),
 };
 
 // ---------- settings ----------
 
 const settings = Object.assign(
-  { bpm: 80, volume: DEFAULT_VOLUME, beats: 4, autostop: 30 },
+  { bpm: 80, volume: DEFAULT_VOLUME, pitch: 0, beats: 4, autostop: 30 },
   loadSettings(),
 );
 settings.bpm = clampBpm(settings.bpm);
 settings.volume = clampVolume(settings.volume);
+settings.pitch = clampPitch(settings.pitch);
 if (!BEATS.includes(settings.beats)) settings.beats = 4;
 if (!AUTOSTOP.some((a) => a.id === settings.autostop)) settings.autostop = 30;
 
@@ -44,6 +50,10 @@ function saveSettings() {
 function clampVolume(n) {
   n = Number(n);
   return Number.isFinite(n) ? Math.min(100, Math.max(0, Math.round(n))) : DEFAULT_VOLUME;
+}
+function clampPitch(n) {
+  n = Number(n);
+  return Number.isFinite(n) ? Math.min(PITCH_MAX, Math.max(PITCH_MIN, Math.round(n))) : 0;
 }
 function volumeGain() {
   const db = VOLUME_MIN_DB + (VOLUME_MAX_DB - VOLUME_MIN_DB) * settings.volume / 100;
@@ -105,16 +115,17 @@ function tone(type, freq, time, peak, decay) {
 
 function playClick(time, accent) {
   const vol = accent ? 1 : 0.65;
+  const pitch = 2 ** (settings.pitch / 10);
   const src = ctx.createBufferSource();
   src.buffer = noise;
   const band = ctx.createBiquadFilter();
   band.type = 'bandpass';
-  band.frequency.value = accent ? 4200 : 2800;
+  band.frequency.value = (accent ? 4200 : 2800) * pitch;
   band.Q.value = 1.5;
   src.connect(band);
   band.connect(envelope(time, vol * 1.6, 0.03));
   src.start(time);
-  tone('square', accent ? 2000 : 1500, time, vol * 0.25, 0.02);
+  tone('square', (accent ? 2000 : 1500) * pitch, time, vol * 0.25, 0.02);
 }
 
 // ---------- scheduler ----------
@@ -361,16 +372,23 @@ el.volume.addEventListener('input', () => {
   saveSettings();
   if (master) master.gain.value = volumeGain() / MAX_GAIN;
 });
-el.volume.addEventListener('change', async () => {
-  if (playing) return; // the beat is already playing at the new volume
-  // Play a sample so the new volume can be heard.
+el.pitch.addEventListener('input', () => {
+  settings.pitch = clampPitch(el.pitch.value);
+  saveSettings();
+});
+el.volume.addEventListener('change', sample);
+el.pitch.addEventListener('change', sample);
+
+// Play two clicks so a new volume or pitch can be heard.
+async function sample() {
+  if (playing) return; // the beat already uses the new setting
   try {
     audio();
     if (ctx.state !== 'running') await ctx.resume();
     playClick(ctx.currentTime + 0.03, true);
     playClick(ctx.currentTime + 0.43, false);
   } catch { /* no sample */ }
-});
+}
 chips(el.beats, BEATS.map((n) => ({ id: n, label: String(n) })), 'beats', () => {
   beatIndex = 0;
   renderDots();
@@ -378,6 +396,7 @@ chips(el.beats, BEATS.map((n) => ({ id: n, label: String(n) })), 'beats', () => 
 chips(el.autostop, AUTOSTOP, 'autostop', () => renderStatus());
 
 el.volume.value = settings.volume;
+el.pitch.value = settings.pitch;
 renderBpm();
 renderDots();
 renderToggle();
